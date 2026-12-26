@@ -156,5 +156,59 @@ t('donnees mal formees (import) : jamais de plantage', () => {
   assert.deepStrictEqual(n.templates.t.items, []);
 });
 
+t('record de reps au poids du corps seulement', () => {
+  const { d, TR, DC } = sample();
+  d.sessions.c = { id: 'c', start: '2026-11-15T18:00:00', end: '2026-11-15T19:00:00', updatedAt: 1,
+    entries: [{ id: 'e8', exId: TR, sets: [{ kg: 0, reps: 9, at: 30 }, { kg: 0, reps: 9, at: 31 }] }, { id: 'e9', exId: DC, sets: [{ kg: 0, reps: 50, at: 32 }] }] };
+  const e = d.sessions.c.entries;
+  assert.strictEqual(S.prCheck(d, TR, 'c', e[0].sets[0]), 'reps');
+  assert.strictEqual(S.prCheck(d, TR, 'c', e[0].sets[1]), null);
+  assert.strictEqual(S.prCheck(d, DC, 'c', e[1].sets[0]), null);
+});
+
+t('dernieres seances : recente d abord, seance en cours exclue, limite', () => {
+  const { d, DC } = sample();
+  assert.deepStrictEqual(S.recentPerfs(d, DC, null, 4).map(x => x.sessionId), ['b', 'a']);
+  assert.deepStrictEqual(S.recentPerfs(d, DC, 'b', 4).map(x => x.sessionId), ['a']);
+  assert.strictEqual(S.recentPerfs(d, DC, null, 1).length, 1);
+});
+
+/* Supersets : liste ecrite « AB C » = A et B enchaines, C seul. */
+const mk = str => { const l = []; str.split(' ').forEach((w, n) => w.split('').forEach(c => l.push(w.length > 1 ? { id: c, sets: [], target: 3, g: 'g' + n } : { id: c, sets: [], target: 3 }))); return l; };
+const show = l => { let o = ''; l.forEach((x, i) => { o += (i && !(x.g && x.g === l[i - 1].g) ? ' ' : '') + x.id; }); return o; };
+
+t('superset : enchainer, detacher, couper', () => {
+  let l = mk('A B C'); S.linkNext(l, 0); assert.strictEqual(show(l), 'AB C');
+  S.linkNext(l, 0); assert.strictEqual(show(l), 'ABC');
+  S.detach(l, 1); assert.strictEqual(show(l), 'AC B');
+  l = mk('ABCD'); S.splitAfter(l, 1); assert.strictEqual(show(l), 'AB CD');
+  l = mk('AB C'); S.splitAfter(l, 0); assert.strictEqual(show(l), 'A B C'); assert.ok(!l.some(x => x.g));
+  assert.strictEqual(S.linkNext(l, 2), false);
+});
+
+t('superset : deplacer ne casse jamais un enchainement', () => {
+  let l = mk('AB C D'); S.moveItem(l, 2, -1); assert.strictEqual(show(l), 'C AB D');
+  S.moveItem(l, 2, 1); assert.strictEqual(show(l), 'C D AB');
+  S.moveItem(l, 2, 1); assert.strictEqual(show(l), 'C D BA');
+  l = mk('A BC DE'); S.moveItem(l, 1, 1); assert.strictEqual(show(l), 'A CB DE');
+  S.moveItem(l, 2, 1); assert.strictEqual(show(l), 'A DE CB');
+  assert.strictEqual(S.moveItem(l, 0, -1), false);
+});
+
+t('superset : A puis B, repos en fin de tour, series inegales', () => {
+  const l = mk('AB C'), [A, B] = l, trace = [];
+  A.target = 3; B.target = 2;
+  let cur = A;
+  while (cur) {
+    cur.sets.push({}); const m = S.nextInRound(l, cur);
+    trace.push(cur.id + (m ? '' : '/'));
+    cur = m || S.roundStart(l, cur);
+  }
+  assert.strictEqual(trace.join(''), 'AB/AB/A/');
+  B.sets = []; A.sets = [{}, {}, {}];
+  assert.strictEqual(S.nextInRound(l, A), B);
+  assert.strictEqual(S.nextInRound(l, l[2]), null);
+});
+
 console.log(ok + ' tests OK' + (ko ? ', ' + ko + ' en echec' : ''));
 process.exit(ko ? 1 : 0);

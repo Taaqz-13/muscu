@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const $ = function (s) { return document.querySelector(s); };
   const S = Stats;
 
@@ -16,7 +16,10 @@
     pickerCb: null,
     pickerCreate: '',
     wake: null,
-    lastRoute: ''
+    lastRoute: '',
+    back: {},           /* page d'ou l'on vient, pour le bouton retour */
+    lastSet: null,      /* exercice de la derniere serie validee (ressenti en superset) */
+    touching: false
   };
 
   /* ---------- Icones (trait, 24px) ---------- */
@@ -36,6 +39,7 @@
     up: svg('<path d="M18 15l-6-6-6 6"/>'),
     down: svg('<path d="M6 9l6 6 6-6"/>'),
     x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
     swap: svg('<path d="M7 7h12l-3-3M17 17H5l3 3"/>'),
     skip: svg('<path d="M5 6l7 6-7 6M13 6l7 6-7 6"/>'),
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>')
@@ -84,13 +88,13 @@
     const p = Math.pow(10, dec == null ? 1 : dec);
     return String(Math.round((+n || 0) * p) / p).replace('.', ',');
   }
-  function kgTxt(kg) { return (+kg || 0) > 0 ? num(kg) + ' kg' : 'PDC'; }
+  function kgTxt(kg) { return (+kg || 0) > 0 ? num(kg, 2) + ' kg' : 'PDC'; }
   function setTxt(st) { return kgTxt(st.kg) + ' × ' + st.reps; }
   function setsLine(sets) {
     if (!sets.length) return '';
     const kg0 = +sets[0].kg || 0;
     if (sets.every(function (s) { return (+s.kg || 0) === kg0; })) return kgTxt(kg0) + ' × ' + sets.map(function (s) { return s.reps; }).join(' · ');
-    return sets.map(function (s) { return ((+s.kg || 0) > 0 ? num(s.kg) : 'PDC') + '×' + s.reps; }).join(' · ');
+    return sets.map(function (s) { return ((+s.kg || 0) > 0 ? num(s.kg, 2) : 'PDC') + '×' + s.reps; }).join(' · ');
   }
   function tonTxt(kg) { return kg >= 1000 ? num(kg / 1000) + ' t' : Math.round(kg) + ' kg'; }
   function dur(ms) {
@@ -118,6 +122,14 @@
   function templates() { return S.live(doc().templates).sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); }); }
   function liveExercises() { return S.live(doc().exercises); }
   function findEntry(s, id) { return (s.entries || []).find(function (e) { return e.id === id; }); }
+  function prTxt(pr) { return { kg: 'Charge', e1rm: '1RM', reps: 'Reps' }[pr]; }
+  /* Nom d'un enchainement : meme muscle = biset, muscles differents = superset. */
+  function groupName(items) {
+    if (items.length > 3) return 'Circuit';
+    if (items.length === 3) return 'Triset';
+    const m = items.map(function (x) { const e = exo(x.exId); return e && e.muscle; });
+    return m[0] && m[0] === m[1] ? 'Biset' : 'Superset';
+  }
   function saveSession(s) { Store.put('sessions', s); }
 
   /* ---------- Rendu ---------- */
@@ -127,12 +139,24 @@
   function gearBtn() { return '<a class="iconbtn" href="#/reglages" aria-label="Réglages">' + ic.gear + '<span class="syncdot"></span></a>'; }
   function backBtn(href, label) { return '<a class="back" href="' + href + '">' + ic.back + '<span>' + label + '</span></a>'; }
 
+  /* Retour vers la page d'ou l'on vient vraiment. */
+  function backFrom(key, defHash, defLabel) {
+    const r = ui.back[key];
+    if (!r) return backBtn(defHash, defLabel);
+    const label = { seance: 'Séance', ex: 'Exercice', stats: 'Stats', historique: 'Historique', programmes: 'Séances types', programme: 'Séance type' }[r.split('/')[0]];
+    return backBtn('#/' + r, label || 'Retour');
+  }
+
   function routeParts() { return (location.hash || '#/').replace(/^#\/?/, '').split('/').filter(Boolean); }
 
   function render() {
     const p = routeParts();
     const r = p.join('/');
     let html;
+    if (r !== ui.lastRoute) {
+      if (p[0] === 'reglages' && ui.lastRoute !== 'exercices') ui.back.reglages = ui.lastRoute;
+      if (p[0] === 'stats' && p[1] === 'ex') ui.back.stats = ui.lastRoute;
+    }
     switch (p[0]) {
       case undefined: html = vHome(); break;
       case 'seance': html = active() ? vLive(active()) : vHome(); break;
@@ -154,12 +178,20 @@
     renderRest();
     const tab = { '': 'seance', seance: 'seance', ex: 'seance', programmes: 'prog', programme: 'prog', exercices: 'prog', stats: 'stats', historique: 'hist' }[p[0] || ''] || '';
     document.querySelectorAll('#tabbar .tab').forEach(function (t) { t.classList.toggle('on', t.dataset.tab === tab); });
-    if (r !== ui.lastRoute) { window.scrollTo(0, 0); ui.lastRoute = r; }
+    if (r !== ui.lastRoute) { window.scrollTo(0, 0); ui.lastRoute = r; if (p[0] === 'ex') showForm(); }
     updateSyncDot();
     const s = active();
     wake(!!s && (p[0] === undefined || p[0] === 'ex' || p[0] === 'seance'));
     $('#tabbar .tab[data-tab="seance"]').classList.toggle('live', !!s);
-    $('#tabbar .tab[data-tab="seance"]').classList.toggle('stale', !!s && isStale(s));
+    $('#tabbar .tab[data-tab="seance"]').classList.toggle('is-stale', !!s && isStale(s));
+  }
+
+  /* Historique, superset et minuteur poussent la saisie : on descend juste ce qu'il faut pour voir « Valider ». */
+  function showForm() {
+    const b = $('#view [data-act="validate"]');
+    if (!b || $('#view .stale')) return;
+    const over = b.getBoundingClientRect().bottom + 10 - $('#tabbar').getBoundingClientRect().top;
+    if (over > 0) window.scrollBy(0, over);
   }
 
   /* Rendu immediat (pas d'attente du hashchange, qui arriverait apres un focus
@@ -212,6 +244,7 @@
       entries: t ? t.items.map(function (i) {
         const e = { id: Store.uid('e'), exId: i.exId, target: i.sets || 3, sets: [] };
         if (i.reps || i.kg) e.plan = { reps: i.reps || '', kg: +i.kg || 0 };
+        if (i.g) e.g = i.g;
         return e;
       }) : []
     };
@@ -222,7 +255,7 @@
   /* ---------- Seance en cours ---------- */
   const CUR_KEY = 'muscu.cur.v1';
   const STALE_MS = 3 * 3600 * 1000; /* 3 h sans serie = seance sans doute oubliee */
-  function isDone(e) { return e.sets.length >= (e.target || 3); }
+  const isDone = S.entryDone;
   function setCur(s, e) { try { localStorage.setItem(CUR_KEY, JSON.stringify({ sid: s.id, eid: e.id })); } catch (x) { /* */ } }
   /* Exercice en cours : le dernier ouvert s'il n'est pas fini, sinon le prochain a faire. */
   function curEntry(s) {
@@ -259,9 +292,20 @@
     html += staleBanner(s);
     if (!s.entries.length) html += '<div class="empty"><p>Ajoute ton premier exercice.</p></div>';
     const cur = curEntry(s);
-    html += '<div class="stack">' + s.entries.map(function (e) { return entryRow(s, e, e === cur); }).join('') + '</div>';
+    html += '<div class="stack">' + groupedRows(s.entries, function (e) { return entryRow(s, e, e === cur); }) + '</div>';
     html += '<button class="btn ghost wide" data-act="add-entry">' + ic.plus + 'Ajouter un exercice</button>';
     html += '<button class="btn danger ghost wide del-live" data-act="abandon">' + ic.x + 'Supprimer la séance en cours</button>';
+    return html;
+  }
+
+  /* Lignes de la liste, les exercices enchaines dans un meme cadre. */
+  function groupedRows(list, row) {
+    let html = '';
+    for (let i = 0; i < list.length;) {
+      const end = S.runAt(list, i)[1], items = list.slice(i, end + 1);
+      html += items.length > 1 ? '<div class="ss-box"><div class="ss-h">' + ic.link + groupName(items) + '</div>' + items.map(row).join('') + '</div>' : row(items[0]);
+      i = end + 1;
+    }
     return html;
   }
 
@@ -291,6 +335,11 @@
   }
 
   function nextEntry(s, e) {
+    /* Superset pas fini : on y reste. */
+    const mate = S.nextInRound(s.entries, e) || S.roundStart(s.entries, e);
+    if (mate && mate !== e) return mate;
+    const others = S.groupOf(s.entries, e).filter(function (c) { return c !== e && !isDone(c); });
+    if (others.length) return others[0];
     const i = s.entries.indexOf(e);
     for (let k = 1; k < s.entries.length; k++) {
       const c = s.entries[(i + k) % s.entries.length];
@@ -303,8 +352,10 @@
     const s = active();
     const e = s && findEntry(s, id);
     if (!e) { go('#/'); return null; }
-    const lp = S.lastPerf(doc(), e.exId, s.id);
+    const recent = S.recentPerfs(doc(), e.exId, s.id, 4);
+    const lp = recent[0] || null;
     const b = S.bests(doc(), e.exId);
+    const grp = S.groupOf(s.entries, e);
     const d = ui.draft[e.id] || (ui.draft[e.id] = initDraft(s, e));
     const n = e.sets.length;
     setCur(s, e);
@@ -319,12 +370,19 @@
     }).join('') + '</div>';
     html += '<div class="eyebrow ex-pos"><span class="dot-live"></span>' + h(s.name) + ' · <span data-chrono="' + s.start + '">' + dur(Date.now() - new Date(s.start)) + '</span> · Exo ' + (idx + 1) + '/' + total + '</div>';
     html += '<h1 class="ex-title with-icon">' + exIcon(e.exId) + '<span>' + h(exName(e.exId)) + '</span></h1>';
+    if (grp.length > 1) {
+      html += '<div class="ss-nav"><div class="ss-h">' + ic.link + groupName(grp) + '<span>repos à la fin du tour</span></div><div class="ss-tabs">' + grp.map(function (x, k) {
+        return '<button class="ss-tab' + (x === e ? ' on' : '') + '" data-act="open-ex" data-id="' + x.id + '"><b>' + String.fromCharCode(65 + k) + '</b><span>' + h(exName(x.exId)) + '</span><i>' + x.sets.length + '/' + (x.target || 3) + '</i></button>';
+      }).join('') + '</div></div>';
+    }
     html += '<div class="last card">' +
       '<div class="eyebrow">' + (lp ? 'Dernière fois · ' + dLong(lp.date) : 'Première fois sur cet exercice') + '</div>' +
       (lp ? '<div class="chips">' + lp.sets.map(function (st) { return '<span class="chip">' + setTxt(st) + (st.rpe ? '<small>RPE ' + st.rpe + '</small>' : '') + '</span>'; }).join('') + '</div>' : '') +
-      (!lp && planTxt(e.target || 3, e.plan) ? '<div class="chips"><span class="chip">Prévu : ' + planTxt(e.target || 3, e.plan) + '</span></div>' : '') +
+      (!lp && planTxt(e.target || 3, e.plan) ? '<div class="chips"><span class="chip">Prévu : ' + h(planTxt(e.target || 3, e.plan)) + '</span></div>' : '') +
       (lp && e.plan && e.plan.reps ? '<div class="muted small rec">Objectif : ' + (e.target || 3) + ' × ' + h(e.plan.reps) + ' reps</div>' : '') +
-      (b.maxKg ? '<div class="muted small rec">' + ic.trophy + 'Record ' + kgTxt(b.maxKg) + ' · 1RM est. ' + num(b.maxE1rm) + ' kg</div>' : '') +
+      (recent.length > 1 ? '<div class="prevs">' + recent.slice(1).map(function (x) {
+        return '<div class="prev-row"><span>' + dLong(x.date) + '</span><b>' + setsLine(x.sets) + '</b></div>';
+      }).join('') + '</div>' : '') +
       '</div>';
     html += '<div id="rest-slot"></div>';
     html += '<div class="entry-form card">' +
@@ -332,24 +390,34 @@
       stepper('Reps', 'in-reps', d.reps ? String(d.reps) : '', 'reps', 'numeric') +
       '<button class="btn primary big" data-act="validate" data-id="' + e.id + '">' + ic.check + 'Valider la série ' + (n + 1) + '</button>' +
       '<div class="muted small center">0 kg = poids du corps</div></div>';
+    /* Superset : on a deja change d'exercice, le ressenti de la serie precedente reste accessible. */
+    const pv = ui.lastSet && ui.lastSet !== e.id && grp.find(function (x) { return x.id === ui.lastSet; });
+    if (pv && pv.sets.length && !pv.sets[pv.sets.length - 1].rpe) html += rpeAsk(pv, exName(pv.exId) + ', série ' + pv.sets.length);
     if (n) {
       html += '<div class="today-h">Aujourd\'hui</div><div class="sets">' + e.sets.map(function (st, i) {
         const pr = S.prCheck(doc(), e.exId, s.id, st);
         return '<button class="setrow" data-act="edit-set" data-sid="' + s.id + '" data-eid="' + e.id + '" data-i="' + i + '">' +
           '<span class="setn">' + (i + 1) + '</span><span class="setv">' + setTxt(st) + '</span>' +
           (st.rpe ? '<span class="rpe">RPE ' + st.rpe + '</span>' : '') +
-          (pr ? '<span class="pr">' + ic.trophy + (pr === 'kg' ? 'Charge' : '1RM') + '</span>' : '') + '</button>';
+          (pr ? '<span class="pr">' + ic.trophy + prTxt(pr) + '</span>' : '') + '</button>';
       }).join('') + '</div>';
       const last = e.sets[n - 1];
-      if (!last.rpe) {
-        html += '<div class="rpe-ask"><span class="muted small">Ressenti série ' + n + ' (facultatif)</span><div class="rpe-chips">' +
-          [6, 7, 8, 9, 10].map(function (v) { return '<button class="chip-btn" data-act="rpe" data-id="' + e.id + '" data-v="' + v + '">' + v + '</button>'; }).join('') + '</div></div>';
-      }
+      if (!last.rpe) html += rpeAsk(e, 'série ' + n);
     }
+    if (lp || b.maxReps) html += '<div class="card more">' +
+      (b.maxKg ? '<div class="muted small rec">' + ic.trophy + 'Record ' + kgTxt(b.maxKg) + ' · 1RM est. ' + num(b.maxE1rm) + ' kg</div>'
+        : b.maxReps ? '<div class="muted small rec">' + ic.trophy + 'Record ' + b.maxReps + ' reps au poids du corps</div>' : '') +
+      (lp ? '<a class="row-link prev-all" href="#/stats/ex/' + e.exId + '"><span>Courbe et tout l\'historique</span>' + ic.next + '</a>' : '') +
+      '</div>';
     const nx = nextEntry(s, e);
-    if (nx) html += '<button class="btn ' + (n >= (e.target || 3) ? 'primary' : 'ghost') + ' wide" data-act="open-ex" data-id="' + nx.id + '">Exercice suivant : ' + h(exName(nx.exId)) + ic.next + '</button>';
+    if (nx) html += '<button class="btn ' + (n >= (e.target || 3) ? 'primary' : 'ghost') + ' wide" data-act="open-ex" data-id="' + nx.id + '"><span>Exercice suivant : ' + h(exName(nx.exId)) + '</span>' + ic.next + '</button>';
     else if (n) html += '<button class="btn ghost wide" data-act="finish">Terminer la séance</button>';
     return html;
+  }
+
+  function rpeAsk(e, what) {
+    return '<div class="rpe-ask"><span class="muted small">Ressenti ' + h(what) + ' (facultatif)</span><div class="rpe-chips">' +
+      [6, 7, 8, 9, 10].map(function (v) { return '<button class="chip-btn" data-act="rpe" data-id="' + e.id + '" data-v="' + v + '">' + v + '</button>'; }).join('') + '</div></div>';
   }
 
   function stepper(label, id, val, key, mode) {
@@ -367,23 +435,33 @@
     e.sets.push(set);
     saveSession(s);
     unlockAudio();
-    startRest(restDurFor(e.exId), e.exId);
+    ui.lastSet = e.id;
+    /* Superset : on enchaine sans repos, le minuteur part a la fin du tour. */
+    const grp = S.groupOf(s.entries, e);
+    const mate = S.nextInRound(s.entries, e);
+    if (mate) stopRest(); else startRest(restDurFor(grp[0].exId), grp[0].exId);
+    const nx = mate || (grp.length > 1 ? S.roundStart(s.entries, e) : null);
     const pr = S.prCheck(doc(), e.exId, s.id, set);
-    if (pr) toast((pr === 'kg' ? 'Record de charge' : 'Record 1RM estimé') + ' sur ' + exName(e.exId) + ' !', 'pr');
+    if (pr) toast({ kg: 'Record de charge', e1rm: 'Record 1RM estimé', reps: 'Record de reps' }[pr] + ' sur ' + exName(e.exId) + ' !', 'pr');
+    else if (grp.length > 1 && !nx) toast(groupName(grp) + ' terminé', 'ok');
+    else if (mate) toast('Enchaîne : ' + exName(mate.exId));
     else if (e.sets.length === (e.target || 3)) toast('Exercice terminé', 'ok');
-    render();
+    if (nx && nx !== e) go('#/ex/' + nx.id); else { render(); showForm(); }
   }
 
   /* ---------- Menus d'une ligne d'exercice ---------- */
   function entryMenu(entryId) {
     const s = active(); const e = s && findEntry(s, entryId); if (!e) return;
     const i = s.entries.indexOf(e);
+    const run = S.runAt(s.entries, i), grouped = run[1] > run[0], after = s.entries[run[1] + 1];
     openSheet({ type: 'entry', eid: e.id },
       '<div class="sheet-title">' + h(exName(e.exId)) + '</div>' +
       '<div class="sheet-row m-sets"><span>Séries prévues</span><div class="mini-step"><button class="st-btn sm" data-act="target" data-d="-1">−</button><b>' + (e.target || 3) + '</b><button class="st-btn sm" data-act="target" data-d="1">+</button></div></div>' +
       '<div class="m-group">' +
-      '<button class="sheet-btn m-skip" data-act="skip"><span class="m-ic">' + ic.skip + '</span><span class="m-tx"><b>Passer</b><small>Le mettre à la fin de la séance</small></span></button>' +
+      '<button class="sheet-btn m-skip" data-act="skip"><span class="m-ic">' + ic.skip + '</span><span class="m-tx"><b>Passer</b><small>' + (grouped ? 'Mettre tout l\'enchaînement à la fin' : 'Le mettre à la fin de la séance') + '</small></span></button>' +
       '<button class="sheet-btn m-swap" data-act="replace"><span class="m-ic">' + ic.swap + '</span><span class="m-tx"><b>Remplacer</b><small>Machine prise : choisir un autre exercice</small></span></button>' +
+      (after ? '<button class="sheet-btn m-link" data-act="link"><span class="m-ic">' + ic.link + '</span><span class="m-tx"><b>Enchaîner avec le suivant</b><small>' + h(exName(after.exId)) + ' : repos à la fin du tour</small></span></button>' : '') +
+      (grouped ? '<button class="sheet-btn m-link" data-act="unlink"><span class="m-ic">' + ic.x + '</span><span class="m-tx"><b>Sortir de l\'enchaînement</b><small>Le refaire en exercice seul</small></span></button>' : '') +
       '</div>' +
       (s.entries.length > 1 ? '<div class="m-move">' +
         '<button class="m-mv" data-act="move" data-d="-1"' + (i > 0 ? '' : ' disabled') + '>' + ic.up + 'Monter</button>' +
@@ -400,20 +478,26 @@
       saveSession(s); entryMenu(e.id); render(); return;
     }
     closeSheet();
-    if (act === 'skip') {
-      s.entries.splice(i, 1); s.entries.push(e); saveSession(s);
-      toast(exName(e.exId) + ' passé à la fin');
+    if (act === 'link') {
+      S.linkNext(s.entries, i); saveSession(s);
+      toast(groupName(S.groupOf(s.entries, e)) + ' créé', 'ok'); render();
+    } else if (act === 'unlink') {
+      S.detach(s.entries, i); saveSession(s); render();
+    } else if (act === 'skip') {
+      const run = S.runAt(s.entries, i), block = s.entries.splice(run[0], run[1] - run[0] + 1);
+      const rest0 = s.entries.length;
+      s.entries.push.apply(s.entries, block); saveSession(s);
+      toast((block.length > 1 ? groupName(block) : exName(e.exId)) + ' passé à la fin');
       /* On enchaine sur l'exercice qui a pris sa place (le prochain non termine). */
       let nx = null;
-      for (let k = i; k < s.entries.length - 1 && !nx; k++) { if (s.entries[k].sets.length < (s.entries[k].target || 3)) nx = s.entries[k]; }
+      for (let k = 0; k < rest0 && !nx; k++) { const c = s.entries[(run[0] + k) % rest0]; if (!isDone(c)) nx = c; }
       if (!nx) nx = nextEntry(s, e);
       go(routeParts()[0] === 'ex' && nx ? '#/ex/' + nx.id : '#/seance');
     } else if (act === 'move') {
-      const j = i + d; if (j < 0 || j >= s.entries.length) return;
-      s.entries.splice(i, 1); s.entries.splice(j, 0, e); saveSession(s); render();
+      if (S.moveItem(s.entries, i, d)) { saveSession(s); render(); }
     } else if (act === 'remove-entry') {
       if (e.sets.length && !confirm('Retirer ' + exName(e.exId) + ' et ses ' + e.sets.length + ' séries ?')) return;
-      s.entries.splice(i, 1); saveSession(s); go(routeParts()[0] === 'seance' ? '#/seance' : '#/');
+      s.entries.splice(i, 1); S.cleanGroups(s.entries); saveSession(s); go(routeParts()[0] === 'seance' ? '#/seance' : '#/');
     } else if (act === 'replace') {
       openPicker('Remplacer ' + exName(e.exId), function (exId) {
         const ss = active(); const ee = ss && findEntry(ss, e.id); if (!ee) return;
@@ -421,7 +505,12 @@
         if (ee.sets.length) {
           /* Des series sont deja faites : on les garde, le nouvel exercice vient juste apres. */
           target = { id: Store.uid('e'), exId: exId, target: ee.target || 3, sets: [] };
-          ss.entries.splice(ss.entries.indexOf(ee) + 1, 0, target);
+          const at = ss.entries.indexOf(ee), run = S.runAt(ss.entries, at);
+          if (run[1] > run[0]) {
+            /* En superset, le remplacant prend la place ; l'ancien sort juste avant avec ses series. */
+            target.g = ee.g; delete ee.g;
+            ss.entries.splice(at, 1, target); ss.entries.splice(run[0], 0, ee);
+          } else ss.entries.splice(at + 1, 0, target);
         } else {
           ee.exId = exId; delete ee.plan; delete ui.draft[ee.id];
         }
@@ -435,8 +524,9 @@
   function templateChanged(s) {
     const t = s.templateId && Store.get('templates', s.templateId);
     if (!t) return null;
-    const a = s.entries.map(function (e) { return e.exId; }).join('|');
-    const b = t.items.map(function (i) { return i.exId; }).join('|');
+    /* « + » = enchaine avec le precedent */
+    const sig = function (l) { return l.map(function (x, i) { return (i && x.g && x.g === l[i - 1].g ? '+' : '') + x.exId; }).join('|'); };
+    const a = sig(s.entries), b = sig(t.items);
     return a !== b ? t : null;
   }
 
@@ -453,7 +543,7 @@
     openSheet({ type: 'finish' }, '<div class="sheet-title">Terminer « ' + h(s.name) + ' » ?</div>' +
       (stale ? '<p class="muted small">Fin enregistrée à ' + hm(new Date(endTime(s)).toISOString()) + ', l\'heure de ta dernière série.</p>' : '') +
       '<div class="tiles">' + tile('Durée', dur(endTime(s) - new Date(s.start))) + tile('Séries', sum.sets) + tile('Tonnage', tonTxt(sum.tonnage)) + tile('Records', sum.prs, sum.prs ? 'is-pr' : '') + '</div>' +
-      (t ? '<label class="check"><input type="checkbox" id="upd-tpl"><span>Mettre à jour la séance type « ' + h(t.name) + ' » avec les exercices et l\'ordre d\'aujourd\'hui</span></label>' : '') +
+      (t ? '<label class="check"><input type="checkbox" id="upd-tpl"><span>Mettre à jour la séance type « ' + h(t.name) + ' » avec les exercices, l\'ordre et les supersets d\'aujourd\'hui</span></label>' : '') +
       '<div class="sheet-actions"><button class="btn ghost" data-act="close-sheet">Continuer</button><button class="btn primary" data-act="finish-now">Terminer</button></div>' +
       '<button class="link danger" data-act="abandon">Supprimer la séance sans l\'enregistrer</button>');
   }
@@ -467,13 +557,14 @@
       t.items.forEach(function (i) { old[i.exId] = i; });
       t.items = s.entries.map(function (e) {
         const it = { exId: e.exId, sets: e.target || 3 };
+        if (e.g) it.g = e.g;
         const p = e.plan || old[e.exId];
         if (p && (p.reps || p.kg)) { it.reps = p.reps || ''; it.kg = +p.kg || 0; }
         return it;
       });
       Store.put('templates', t);
     }
-    s.entries = s.entries.filter(function (e) { return e.sets.length; });
+    s.entries = S.cleanGroups(s.entries.filter(function (e) { return e.sets.length; }));
     s.end = new Date(endTime(s)).toISOString();
     saveSession(s);
     ui.draft = {};
@@ -503,15 +594,17 @@
     const c = ui.sheet; if (!c || c.type !== 'set') return;
     const s = Store.get('sessions', c.sid); const e = s && findEntry(s, c.eid); if (!e) return;
     if (del) {
+      /* Derniere serie d'une seance passee : on demande AVANT de toucher a quoi que ce soit. */
+      if (s.end && setCount(s) === 1) {
+        if (!confirm('C\'est la dernière série de cette séance. Supprimer la séance de l\'historique ?')) return;
+        Store.remove('sessions', s.id); closeSheet(); go('#/historique'); return;
+      }
       e.sets.splice(c.i, 1);
     } else {
       if (!(c.reps > 0)) { shake('#sh-reps'); return; }
       Object.assign(e.sets[c.i], { kg: c.kg || 0, reps: Math.round(c.reps), rpe: c.rpe || null });
     }
-    if (s.end) s.entries = s.entries.filter(function (x) { return x.sets.length; });
-    if (s.end && !s.entries.length && confirm('Plus aucune série dans cette séance. La supprimer de l\'historique ?')) {
-      Store.remove('sessions', s.id); closeSheet(); go('#/historique'); return;
-    }
+    if (s.end) s.entries = S.cleanGroups(s.entries.filter(function (x) { return x.sets.length; }));
     saveSession(s);
     if (del && !s.end) delete ui.draft[e.id];
     closeSheet(); render();
@@ -638,7 +731,10 @@
         '<div class="ti-act">' +
         '<button class="iconbtn" data-act="ti-move" data-i="' + i + '" data-d="-1" aria-label="Monter"' + (i === 0 ? ' disabled' : '') + '>' + ic.up + '</button>' +
         '<button class="iconbtn" data-act="ti-move" data-i="' + i + '" data-d="1" aria-label="Descendre"' + (i === t.items.length - 1 ? ' disabled' : '') + '>' + ic.down + '</button>' +
-        '<button class="iconbtn" data-act="ti-del" data-i="' + i + '" aria-label="Retirer">' + ic.x + '</button></div></div>';
+        '<button class="iconbtn" data-act="ti-del" data-i="' + i + '" aria-label="Retirer">' + ic.x + '</button></div></div>' +
+        (i < t.items.length - 1 ? (it.g && it.g === t.items[i + 1].g
+          ? '<button class="ti-link on" data-act="ti-unlink" data-i="' + i + '">' + ic.link + '<span>' + groupName(S.groupOf(t.items, it)) + '</span><small>Détacher</small></button>'
+          : '<button class="ti-link" data-act="ti-link" data-i="' + i + '">' + ic.link + '<span>Enchaîner avec le suivant</span></button>') : '');
     }).join('') + '</div>';
     html += '<button class="btn ghost wide" data-act="ti-add" data-id="' + t.id + '">' + ic.plus + 'Ajouter un exercice</button>';
     if (t.items.length && !active()) html += '<button class="btn primary wide" data-act="start" data-id="' + t.id + '">Démarrer cette séance</button>';
@@ -650,8 +746,10 @@
     const t = Store.get('templates', routeParts()[1]); if (!t) return;
     const i = +el.dataset.i, d = +el.dataset.d;
     if (act === 'ti-sets') t.items[i].sets = Math.max(1, Math.min(12, t.items[i].sets + d));
-    else if (act === 'ti-move') { const j = i + d; if (j < 0 || j >= t.items.length) return; const x = t.items.splice(i, 1)[0]; t.items.splice(j, 0, x); }
-    else if (act === 'ti-del') t.items.splice(i, 1);
+    else if (act === 'ti-move') { if (!S.moveItem(t.items, i, d)) return; }
+    else if (act === 'ti-del') { t.items.splice(i, 1); S.cleanGroups(t.items); }
+    else if (act === 'ti-link') S.linkNext(t.items, i);
+    else if (act === 'ti-unlink') S.splitAfter(t.items, i);
     Store.put('templates', t); render();
   }
 
@@ -700,8 +798,9 @@
     else html += '<div class="card list">' + ids.map(function (id) {
       const hist = S.exerciseHistory(doc(), id);
       const best = Math.max.apply(null, hist.map(function (x) { return x.maxKg; }));
+      const bestReps = Math.max.apply(null, hist.map(function (x) { return x.maxReps; }));
       return '<a class="ex-row" href="#/stats/ex/' + id + '">' + exIcon(id) + '<div><div class="en-name">' + h(exName(id)) + '</div><div class="muted small">' + hist.length + ' séance' + (hist.length > 1 ? 's' : '') + ' · ' + ago(done[id]) + '</div></div>' +
-        spark(hist.slice(-8).map(function (x) { return x.maxKg || x.reps; })) + '<span class="ex-best">' + (best ? kgTxt(best) : '') + '</span></a>';
+        spark(hist.slice(-8).map(function (x) { return best ? x.maxKg : x.maxReps; })) + '<span class="ex-best">' + (best ? kgTxt(best) : bestReps + ' reps') + '</span></a>';
     }).join('') + '</div>';
     return html;
   }
@@ -714,24 +813,31 @@
   }
 
   const METRICS = {
-    maxKg: { label: 'Charge max', fmt: function (v) { return num(v) + ' kg'; } },
+    maxKg: { label: 'Charge max', fmt: function (v) { return num(v, 2) + ' kg'; } },
     e1rm: { label: '1RM est.', fmt: function (v) { return num(v) + ' kg'; } },
     volume: { label: 'Volume', fmt: tonTxt },
+    maxReps: { label: 'Reps max', fmt: function (v) { return v; } },
+    reps: { label: 'Total reps', fmt: function (v) { return v; } },
     count: { label: 'Séries', fmt: function (v) { return v; } }
   };
+  const M_KG = ['maxKg', 'e1rm', 'volume', 'count'], M_PDC = ['maxReps', 'reps', 'count'];
 
   function vExStats(id) {
     const e = exo(id);
     if (!e) { go('#/stats'); return null; }
     const hist = S.exerciseHistory(doc(), id);
     const b = S.bests(doc(), id);
-    let html = '<header class="top">' + backBtn('#/stats', 'Stats') + '</header><h1 class="ex-title">' + h(e.name) + '</h1>';
-    html += '<div class="tiles">' + tile('Record charge', b.maxKg ? kgTxt(b.maxKg) : '-', 'is-pr') + tile('1RM estimé', b.maxE1rm ? num(b.maxE1rm) + ' kg' : '-') + tile('Séances', hist.length) + '</div>';
+    const pdc = !b.maxKg, keys = pdc ? M_PDC : M_KG;
+    const metric = keys.indexOf(ui.metric) >= 0 ? ui.metric : keys[0];
+    let html = '<header class="top">' + backFrom('stats', '#/stats', 'Stats') + '</header><h1 class="ex-title">' + h(e.name) + '</h1>';
+    html += '<div class="tiles">' + (pdc
+      ? tile('Record reps', b.maxReps || '-', 'is-pr') + tile('Meilleur total', hist.length ? Math.max.apply(null, hist.map(function (x) { return x.reps; })) + ' reps' : '-')
+      : tile('Record charge', kgTxt(b.maxKg), 'is-pr') + tile('1RM estimé', num(b.maxE1rm) + ' kg')) + tile('Séances', hist.length) + '</div>';
     if (!hist.length) return html + '<p class="muted">Pas encore de série sur cet exercice.</p>';
-    html += '<div class="seg">' + Object.keys(METRICS).map(function (k) {
-      return '<button class="' + (ui.metric === k ? 'on' : '') + '" data-act="metric" data-v="' + k + '">' + METRICS[k].label + '</button>';
+    html += '<div class="seg">' + keys.map(function (k) {
+      return '<button class="' + (metric === k ? 'on' : '') + '" data-act="metric" data-v="' + k + '">' + METRICS[k].label + '</button>';
     }).join('') + '</div>';
-    html += '<div class="card chart">' + chart(hist, ui.metric) + '</div>';
+    html += '<div class="card chart">' + chart(hist, metric) + '</div>';
     html += '<h2>Détail par séance</h2><div class="card list">' + hist.slice().reverse().map(function (x) {
       return '<a class="hist-row" href="#/historique/' + x.sessionId + '"><div class="muted small">' + dLong(x.date) + '</div><div class="hist-sets">' +
         x.sets.map(function (st) { return '<span class="chip">' + setTxt(st) + (st.rpe ? '<small>RPE ' + st.rpe + '</small>' : '') + '</span>'; }).join('') + '</div></a>';
@@ -754,14 +860,14 @@
     for (let k = 0; k <= 2; k++) {
       const v = mn + (mx - mn) * k / 2, yy = y(v);
       g += '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + yy.toFixed(1) + '" y2="' + yy.toFixed(1) + '"/>' +
-        '<text class="axis" x="' + (L - 6) + '" y="' + (yy + 4).toFixed(1) + '" text-anchor="end">' + (metric === 'volume' ? tonTxt(v).replace(' ', ' ') : num(v, metric === 'count' ? 0 : 0)) + '</text>';
+        '<text class="axis" x="' + (L - 6) + '" y="' + (yy + 4).toFixed(1) + '" text-anchor="end">' + (metric === 'volume' ? tonTxt(v).replace(' ', ' ') : num(v, mx - mn < 4 ? 1 : 0)) + '</text>';
     }
     const pts = vals.map(function (v, i) { return x(i).toFixed(1) + ',' + y(v).toFixed(1); }).join(' ');
     const iMax = vals.lastIndexOf(Math.max.apply(null, vals));
     let dots = vals.map(function (v, i) { return '<circle class="pt' + (i === iMax ? ' max' : '') + '" cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="' + (i === n - 1 || i === iMax ? 4.5 : 3) + '"/>'; }).join('');
-    const label = function (i) { return '<text class="val" x="' + Math.min(W - R, Math.max(L + 12, x(i))).toFixed(1) + '" y="' + (y(vals[i]) - 9).toFixed(1) + '" text-anchor="middle">' + f(vals[i]) + '</text>'; };
+    const label = function (i) { return '<text class="val" x="' + Math.min(W - R - 12, Math.max(L + 18, x(i))).toFixed(1) + '" y="' + (y(vals[i]) - 9).toFixed(1) + '" text-anchor="middle">' + f(vals[i]) + '</text>'; };
     /* Toutes les valeurs ecrites tant que ca reste lisible, sinon la derniere et le max. */
-    if (n <= 7) vals.forEach(function (v, i) { dots += label(i); });
+    if (n <= 5) vals.forEach(function (v, i) { dots += label(i); });
     else { dots += label(n - 1); if (iMax !== n - 1) dots += label(iMax); }
     const xl = '<text class="axis" x="' + x(0).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="' + (n === 1 ? 'middle' : 'start') + '">' + dShort(hist[0].date) + '</text>' +
       (n > 1 ? '<text class="axis" x="' + x(n - 1).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="end">' + dShort(hist[n - 1].date) + '</text>' : '');
@@ -796,14 +902,14 @@
     let html = '<header class="top">' + backBtn('#/historique', 'Historique') + '</header>';
     html += '<h1 class="ex-title">' + h(s.name) + '</h1><div class="muted sub-title">' + dLong(s.start) + ' · ' + hm(s.start) + ' - ' + hm(s.end) + '</div>';
     html += '<div class="tiles">' + tile('Durée', dur(sum.duration)) + tile('Séries', sum.sets) + tile('Tonnage', tonTxt(sum.tonnage)) + tile('Records', sum.prs, sum.prs ? 'is-pr' : '') + '</div>';
-    html += '<div class="stack">' + s.entries.map(function (e) {
+    html += '<div class="stack">' + groupedRows(s.entries, function (e) {
       return '<div class="card"><a class="en-name link-ex" href="#/stats/ex/' + e.exId + '">' + h(exName(e.exId)) + ic.next + '</a><div class="sets">' +
         e.sets.map(function (st, i) {
           const pr = S.prCheck(doc(), e.exId, s.id, st);
           return '<button class="setrow" data-act="edit-set" data-sid="' + s.id + '" data-eid="' + e.id + '" data-i="' + i + '"><span class="setn">' + (i + 1) + '</span><span class="setv">' + setTxt(st) + '</span>' +
-            (st.rpe ? '<span class="rpe">RPE ' + st.rpe + '</span>' : '') + (pr ? '<span class="pr">' + ic.trophy + (pr === 'kg' ? 'Charge' : '1RM') + '</span>' : '') + '</button>';
+            (st.rpe ? '<span class="rpe">RPE ' + st.rpe + '</span>' : '') + (pr ? '<span class="pr">' + ic.trophy + prTxt(pr) + '</span>' : '') + '</button>';
         }).join('') + '</div></div>';
-    }).join('') + '</div>';
+    }) + '</div>';
     html += '<button class="link danger" data-act="session-del" data-id="' + s.id + '">Supprimer cette séance</button>';
     return html;
   }
@@ -819,7 +925,7 @@
 
   function vSettings() {
     const st = Store.settings;
-    let html = '<header class="top">' + backBtn('#/', 'Retour') + '</header><h1 class="ex-title">Réglages</h1>';
+    let html = '<header class="top">' + backFrom('reglages', '#/', 'Retour') + '</header><h1 class="ex-title">Réglages</h1>';
     html += '<h2>Copie en ligne</h2><div class="card form">' +
       '<div class="sync-line" id="sync-line">' + syncLine() + '</div>' +
       '<label>Jeton GitHub<input id="set-token" type="password" autocomplete="off" value="' + h(st.token) + '" placeholder="github_pat_..."></label>' +
@@ -982,14 +1088,15 @@
     const p = restPrefs();
     p.last = sec; p.byEx = p.byEx || {}; if (exId) p.byEx[exId] = sec;
     rest.start = keepStart && rest.end ? rest.start : Date.now();
-    rest.dur = sec; rest.end = rest.start + sec * 1000; rest.exId = exId; rest.done = rest.end <= Date.now();
+    rest.dur = sec; rest.end = rest.start + sec * 1000; rest.exId = exId; rest.done = false; /* duree deja ecoulee : tickRest sonne et ferme tout seul */
+    clearTimeout(rest.hide);
     p.running = { start: rest.start, end: rest.end, dur: sec, exId: exId };
     saveRestPrefs(p);
     clearInterval(rest.timer); rest.timer = setInterval(tickRest, 250);
     tickRest();
   }
   function stopRest() {
-    rest.end = 0; rest.done = false; clearInterval(rest.timer);
+    rest.end = 0; rest.done = false; clearInterval(rest.timer); clearTimeout(rest.hide);
     const p = restPrefs(); delete p.running; saveRestPrefs(p);
     renderRest();
   }
@@ -998,7 +1105,8 @@
     if (!rest.done && Date.now() >= rest.end) {
       rest.done = true;
       if (document.visibilityState === 'visible') beep();
-      setTimeout(function () { if (rest.done) stopRest(); }, 6000);
+      clearTimeout(rest.hide);
+      rest.hide = setTimeout(function () { if (rest.done) stopRest(); }, 6000);
     }
     renderRest();
   }
@@ -1038,7 +1146,7 @@
       case 'start': startSession(id); break;
       case 'open-ex': closeSheet(); go('#/ex/' + id); break;
       case 'entry-menu': ev.stopPropagation(); entryMenu(id); break;
-      case 'target': case 'skip': case 'replace': case 'move': case 'remove-entry': entryAction(act, +el.dataset.d || 0); break;
+      case 'target': case 'skip': case 'replace': case 'link': case 'unlink': case 'move': case 'remove-entry': entryAction(act, +el.dataset.d || 0); break;
       case 'add-entry':
         openPicker('Ajouter un exercice', function (exId) {
           const s = active(); if (!s) return;
@@ -1114,7 +1222,7 @@
           const t = Store.get('templates', id); if (!t) return;
           t.items.push({ exId: exId, sets: 3 }); Store.put('templates', t); render();
         }); break;
-      case 'ti-sets': case 'ti-move': case 'ti-del': tplAction(act, el); break;
+      case 'ti-sets': case 'ti-move': case 'ti-del': case 'ti-link': case 'ti-unlink': tplAction(act, el); break;
       case 'week': ui.week = Math.min(0, ui.week + (+el.dataset.d)); render(); break;
       case 'metric': ui.metric = el.dataset.v; render(); break;
       case 'session-del':
@@ -1172,7 +1280,7 @@
       const tp = Store.get('templates', routeParts()[1]); if (!tp) return;
       const it = tp.items[+t.dataset.i]; if (!it) return;
       if (t.dataset.f === 'kg') { it.kg = parseNum(t.value); t.value = it.kg ? num(it.kg, 2) : ''; }
-      else it.reps = t.value.trim().replace(/\s+/g, '').replace(/[àa]/gi, '-').slice(0, 12);
+      else { it.reps = t.value.trim().replace(/\s+/g, ' ').replace(/(\d) ?(?:à|a|-|–) ?(\d)/gi, '$1-$2').slice(0, 12); t.value = it.reps; }
       Store.put('templates', tp);
     }
   });
@@ -1216,10 +1324,14 @@
   });
 
   /* Une synchro qui rapporte des donnees ne doit pas casser une saisie en cours. */
-  Store.on('sync-status', function () {
+  document.addEventListener('pointerdown', function () { ui.touching = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { setTimeout(function () { ui.touching = false; }, 350); }, true); });
+  Store.on('sync-status', function onSync() {
     updateSyncDot();
+    if (Sync.status !== 'ok' || !Sync.changed) return; /* rien de neuf : on ne redessine pas sous le doigt */
+    if (ui.touching) { setTimeout(onSync, 400); return; }
     const typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
-    if (Sync.status === 'ok' && !typing && !ui.sheet && !$('#picker').classList.contains('open')) render();
+    if (!typing && !ui.sheet && !$('#picker').classList.contains('open')) { Sync.changed = false; render(); }
   });
   Store.on('storage-error', function () { toast('Mémoire du téléphone pleine : exporte tes données.'); });
 

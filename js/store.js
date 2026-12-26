@@ -146,10 +146,12 @@
     /* Fusion avec l'etat local ACTUEL (et non une copie prise avant l'appel
        reseau) : une serie validee pendant la synchro n'est jamais ecrasee. */
     applyDoc: function (d) {
+      const before = stable(this.doc);
       this.doc = merge(this.doc, d);
       this.seed();
       this.saveLocal();
       this.emit('change');
+      return stable(this.doc) !== before;
     },
 
     emptyDoc: emptyDoc, merge: merge, stable: stable, uid: uid, normalize: normalize

@@ -27,7 +27,7 @@ App de musculation perso de Louis (iPhone, PWA). Créée le 2026-11-17.
 
 ## Pistes (après retours d'usage)
 - Notes par exercice (réglage machine), alternative « OU » dans une séance type.
-- Superséries, séries d'échauffement exclues des stats.
+- Séries d'échauffement exclues des stats.
 - Objectif de progression (« +2,5 kg quand 3x10 atteint »).
 
 ## v1.3 (18/11, demandes de Louis)
@@ -39,3 +39,9 @@ App de musculation perso de Louis (iPhone, PWA). Créée le 2026-11-17.
 ## Relecture du 18/11 (v1.2.1)
 Bloc de 24 px du minuteur inactif posé sur la barre d'onglets (signalé par Louis) + 10 points d'une relecture indépendante, corrigés et testés : plan qui suivait un exercice remplacé, synchro sans délai max, fichier en ligne illisible qui aurait été écrasé, import mal formé qui plantait au démarrage, feuilles impossibles à fermer sur iOS, clavier sur la feuille, défilement débloqué sous le sélecteur, records de l'historique faussés par les séances plus récentes, Entrée qui créait au lieu de choisir, son du minuteur muet après verrouillage, séance vidée laissée dans l'historique.
 - Piège de test : le serveur local Python laisse le navigateur garder l'ancien CSS/JS en cache. Avant de conclure, `fetch(f, {cache: 'reload'})` sur chaque fichier puis recharger.
+
+## v1.4 (26/12, demandes de Louis)
+- Supersets : des lignes VOISINES (entries d'une séance, items d'une séance type) qui partagent le même `g` sont enchaînées. Fonctions pures et testées dans `stats.js` ; toujours passer par elles (`moveItem`, `cleanGroups`...) pour déplacer ou retirer un exercice. Après une série, l'app ouvre l'exercice suivant du tour ; le repos part à la fin du tour, avec la durée du 1er exercice. Nom : même muscle = Biset, sinon Superset, 3 = Triset, 4+ = Circuit.
+- Fiche exercice : 4 dernières séances datées + lien vers la courbe, avec retour à l'exercice.
+- Poids du corps : courbes et records en reps.
+- Corrigé : débordement des noms longs, onglet Séance encadré (classe `.stale` partagée), charges à 2 décimales, minuteur bloqué, reps « max » / « AMRAP », redessin après synchro seulement si données nouvelles, dernière série supprimée malgré « Annuler », bouton Retour.

@@ -13,6 +13,7 @@
     status: 'off',          /* off | syncing | ok | error */
     lastSync: null,
     lastError: '',
+    changed: false,         /* la copie a rapporte des donnees pas encore affichees */
     _timer: null,
     _running: false,
     _pending: false,
@@ -51,7 +52,7 @@
             }
           }
         }
-        Store.applyDoc(merged);
+        if (Store.applyDoc(merged)) this.changed = true;
         this.lastSync = new Date().toISOString();
         localStorage.setItem('muscu.lastSync', this.lastSync);
         this.status = 'ok';

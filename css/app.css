@@ -369,4 +369,36 @@ body.resting { padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) +
 .stale p { margin: 6px 0 10px; }
 .stale-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .stale-acts .btn { flex: 1 1 0; min-width: 90px; padding: 0 10px; }
-.tab.stale::after { background: var(--warn); }
+.tab.is-stale::after { background: var(--warn); }
+
+/* ---------- v1.4 : supersets, historique dans la fiche, noms longs ---------- */
+.btn.wide { white-space: normal; text-align: center; line-height: 1.25; padding-top: 10px; padding-bottom: 10px; }
+.btn.wide > span { min-width: 0; }
+.entry .en-sub { white-space: normal; }
+.ss-box { border: 1.5px solid var(--swap); border-radius: 20px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--swap-bg); }
+.ss-h { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; color: var(--swap); padding: 0 4px; }
+.ss-h .ic { width: 17px; height: 17px; }
+.ss-h span { margin-left: auto; font-weight: 600; font-size: 12px; }
+.ss-nav { background: var(--swap-bg); border-radius: var(--r); padding: 10px; margin-bottom: 12px; }
+.ss-tabs { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; }
+.ss-tab { flex: 1 0 104px; min-width: 0; display: flex; align-items: center; gap: 7px; min-height: 48px; padding: 6px 9px; border-radius: 12px; text-align: left; font-weight: 600; font-size: 13px; line-height: 1.2; border: 1.5px solid transparent; }
+.ss-tab span { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ss-tab b { color: var(--swap); }
+.ss-tab i { font-style: normal; font-weight: 800; color: var(--muted); }
+.ss-tab.on { background: var(--surface); border-color: var(--swap); }
+.m-link { background: var(--surface2); }
+.sheet-btn.m-link { padding: 10px 12px; min-height: 62px; border-radius: 14px; }
+.m-link .m-ic { background: var(--muted); color: var(--surface); }
+.ti-link { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; margin: -4px 0; border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--muted); }
+.ti-link .ic { width: 17px; height: 17px; }
+.ti-link.on { background: var(--swap-bg); color: var(--swap); }
+.ti-link small { font-size: 13px; font-weight: 600; text-decoration: underline; margin-left: 4px; }
+.prevs { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+.prev-row { display: flex; gap: 10px; font-size: 14px; }
+.prev-row span { flex: none; width: 92px; color: var(--muted); }
+.prev-row b { flex: 1; min-width: 0; font-weight: 700; }
+.more .rec { margin-top: 0; }
+.more .prev-all { font-size: 14px; }
+.more .prev-all:first-child { border-top: 0; margin-top: 0; padding: 2px 0; }
+/* Message en haut : en bas il cachait « Valider ». */
+#toast { bottom: auto; top: calc(env(safe-area-inset-top) + 10px); width: max-content; transform: translate(-50%, -20px); }
